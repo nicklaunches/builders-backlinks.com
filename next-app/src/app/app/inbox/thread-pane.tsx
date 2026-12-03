@@ -81,15 +81,25 @@ export function ThreadPane({ initial }: { initial: ThreadDetailJson }) {
     }, []);
 
     const lastMessageAt = messages.at(-1)?.createdAt ?? null;
+    const lastMessageMine = messages.at(-1)?.mine ?? false;
+    const readFor = useRef<string | null>(null);
 
-    /** Opening a thread is reading it, and so is a new message arriving while it is open. */
+    /**
+     * Opening a thread is reading it, and so is a new message arriving while it is open.
+     *
+     * Not when the new message is the viewer's own: `sendMessage` already moved
+     * the cursor. Opening always posts, so a skipped tick costs at most a badge
+     * until the next open.
+     */
     useEffect(() => {
+        if (readFor.current === thread.matchId && lastMessageMine) return;
+        readFor.current = thread.matchId;
         void inboxFetch(`/api/inbox/threads/${thread.matchId}/read`, { method: "POST" })
             .then(() => window.dispatchEvent(new Event(READ_EVENT)))
             .catch(() => {
                 // A missed read cursor only costs a stale badge.
             });
-    }, [thread.matchId, lastMessageAt]);
+    }, [thread.matchId, lastMessageAt, lastMessageMine]);
 
     // Poll for the other side's replies. Paused while hidden, and keyed on the
     // newest message this client holds so an idle thread costs one empty answer.

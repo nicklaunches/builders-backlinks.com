@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import type { Category } from "@/lib/categories";
 import type { MaskedPartner, RevealedPartner } from "@/lib/contracts";
@@ -206,32 +207,38 @@ type ThreadContext = {
     partnerSite: ExchangeSite;
 };
 
+const siteA = alias(exchangeSites, "site_a");
+const siteB = alias(exchangeSites, "site_b");
+
 /**
  * Loads one match with both sites, having proved the viewer is in it.
+ *
+ * One statement, because every thread route and tool starts here. The joins
+ * stay LEFT so a deleted site is told apart from a missing match, and
+ * ownership is `owner_id`, the same test as {@link mySiteIds}.
  *
  * @throws `ThreadError` when the match is missing or names none of the viewer's
  *   sites. Both are refusals, and neither says anything about a match the caller
  *   is not part of.
  */
 async function loadThread(member: ExchangeMember, matchId: string): Promise<ThreadContext> {
-    const [match] = await db().select().from(exchangeMatches).where(eq(exchangeMatches.id, matchId)).limit(1);
-    if (!match) throw new ThreadError("not_found", "No thread with that id.");
+    const [row] = await db()
+        .select({ match: exchangeMatches, a: siteA, b: siteB })
+        .from(exchangeMatches)
+        .leftJoin(siteA, eq(siteA.id, exchangeMatches.siteAId))
+        .leftJoin(siteB, eq(siteB.id, exchangeMatches.siteBId))
+        .where(eq(exchangeMatches.id, matchId))
+        .limit(1);
+    if (!row) throw new ThreadError("not_found", "No thread with that id.");
 
-    const ids = new Set(await mySiteIds(member));
-    const mineIsA = ids.has(match.siteAId);
-    if (!mineIsA && !ids.has(match.siteBId)) {
+    const { match, a, b } = row;
+    const mineIsA = a?.ownerId === member.userId;
+    if (!mineIsA && b?.ownerId !== member.userId) {
         throw new ThreadError("not_yours", "That thread does not involve any of your sites.");
     }
 
-    const mySiteId = mineIsA ? match.siteAId : match.siteBId;
-    const partnerSiteId = mineIsA ? match.siteBId : match.siteAId;
-    const sites = await db()
-        .select()
-        .from(exchangeSites)
-        .where(inArray(exchangeSites.id, [mySiteId, partnerSiteId]));
-
-    const mySite = sites.find((s) => s.id === mySiteId);
-    const partnerSite = sites.find((s) => s.id === partnerSiteId);
+    const mySite = mineIsA ? a : b;
+    const partnerSite = mineIsA ? b : a;
     if (!mySite || !partnerSite) throw new ThreadError("not_found", "One side of this thread no longer exists.");
 
     return { match, mineIsA, mySite, partnerSite };

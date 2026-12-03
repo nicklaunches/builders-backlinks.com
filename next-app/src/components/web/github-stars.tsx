@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { z } from "zod";
 
 import { REPO_API_URL, REPO_URL } from "@/content/links";
@@ -9,7 +10,9 @@ import { errorDetail } from "@/lib/log";
  * THE BADGE RENDERS WITHOUT A NUMBER RATHER THAN NOT AT ALL. GitHub being slow,
  * rate-limiting us or moving the repo must never be able to break the bar on
  * every page of the product, so every failure path here ends in a link that
- * still says what it is.
+ * still says what it is. Nor may it hold the bar up: the count streams in
+ * behind a Suspense boundary whose fallback is that same link, and the fetch
+ * gives up after {@link FETCH_TIMEOUT_MS}.
  *
  * TWO CACHES, and the second is the one that matters. `revalidate` is the right
  * instruction and is honoured wherever a data cache exists, but this app ships
@@ -26,6 +29,9 @@ import { errorDetail } from "@/lib/log";
 
 /** How long a fetched count is served before we ask again. */
 const TTL_MS = 60 * 60 * 1000;
+
+/** How long one GitHub call may take before the badge settles for no number. */
+const FETCH_TIMEOUT_MS = 1500;
 
 /** The shape we need out of the repository payload. Anything else is ignored. */
 const Repo = z.object({ stargazers_count: z.number().int().nonnegative() });
@@ -47,6 +53,7 @@ async function starCount(): Promise<number | null> {
         const response = await fetch(REPO_API_URL, {
             headers: { accept: "application/vnd.github+json", "user-agent": "builders-backlinks.com" },
             next: { revalidate: 3600 },
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
         if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
 
@@ -77,10 +84,20 @@ function GitHubMark() {
     );
 }
 
-/** The bordered pill in the header: the mark, and the count when we have one. */
-export async function GitHubStars() {
-    const stars = await starCount();
+/** The bordered pill in the header: the mark, and the count once GitHub has answered. */
+export function GitHubStars() {
+    return (
+        <Suspense fallback={<StarsLink stars={null} />}>
+            <StarsFromGitHub />
+        </Suspense>
+    );
+}
 
+async function StarsFromGitHub() {
+    return <StarsLink stars={await starCount()} />;
+}
+
+function StarsLink({ stars }: { stars: number | null }) {
     return (
         <a
             href={REPO_URL}
