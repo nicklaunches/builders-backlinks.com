@@ -84,6 +84,15 @@
             "localConnectionString": "postgresql://postgres:postgres@localhost:5432/builders_backlinks",
         },
     ],
+    // Run fetch handlers next to the Postgres box above, not next to the
+    // visitor. A page issues several dependent queries, and each one otherwise
+    // crosses from the visitor's colo to Helsinki; placed, the visitor pays
+    // that distance once per request. gcp:europe-north1 is Hamina, ~150 km away.
+    // Not `host`: the Tunnel hostname is anycast, which probing cannot place.
+    // Verify with the `cf-placement` response header (remote-<colo>).
+    "placement": {
+        "region": "gcp:europe-north1",
+    },
     // Replaces the two entries that were in vercel.json. Note the shape change:
     // a Cron Trigger invokes the Worker's scheduled() handler rather than
     // fetching a URL, so the handler dispatches to the route logic. The HTTP

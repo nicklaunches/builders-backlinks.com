@@ -15,6 +15,21 @@ Versions before 0.6.0 were reconstructed from the git history on 2026-09-16 and
 are deliberately coarse: they name the release a member would remember, not
 every push that went out that week.
 
+## 0.6.8 — 2026-12-03 — A faster app, wherever you are
+
+The app now runs beside your data in Finland, so pages and the inbox load faster the further away you are.
+
+- Each page now makes one trip to Finland instead of one for every database lookup.
+- Replies and unread badges are never served from a cache, so what you see is current.
+- Leaving the inbox open no longer uses up your agent's allowance for reading messages.
+
+### Internal
+
+- `wrangler.jsonc` sets `placement.region` to `gcp:europe-north1` (Hamina), next to the Helsinki box, so a request's sequential queries no longer each cross from the visitor's colo. Verify with the `cf-placement` response header (`remote-<colo>`). Not `host`: the Tunnel hostname is anycast.
+- Hyperdrive caching disabled on `builders-backlinks-db` in the dashboard (was 60s max age, 15s stale-while-revalidate, no invalidation on writes). Over the prior 24h it served 23 hits of ~15k queries, the rest uncacheable. Not in git; it is Settings → Caching.
+- `GET /api/inbox/threads/[matchId]/messages` no longer calls `enforceMemberLimit`: the 6s poll cost a sequential `rate_limits` write per tick and drained the `list_messages` bucket the member's agent shares. The MCP tool keeps its 1800/h; the POST keeps `send_message`.
+- Baseline before this deploy (24h): Worker wall time P50 493 ms, CPU P50 66 ms / P90 383 ms; Hyperdrive query latency 37 ms average.
+
 ## 0.6.7 — 2026-11-27 — Know when someone is waiting on you
 
 When the other side of a match accepts first, you now hear about it right away, with how long you have left to answer.

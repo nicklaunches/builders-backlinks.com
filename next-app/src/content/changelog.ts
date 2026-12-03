@@ -41,6 +41,19 @@ export type ChangelogEntry = {
 /** Newest first. The first entry is the current version. */
 export const CHANGELOG: readonly ChangelogEntry[] = [
     {
+        version: "0.6.8",
+        date: "2026-12-03",
+        slug: "v0-6-8",
+        title: "A faster app, wherever you are",
+        summary:
+            "The app now runs beside your data in Finland, so pages and the inbox load faster the further away you are.",
+        items: [
+            "Each page now makes one trip to Finland instead of one for every database lookup.",
+            "Replies and unread badges are never served from a cache, so what you see is current.",
+            "Leaving the inbox open no longer uses up your agent's allowance for reading messages.",
+        ],
+    },
+    {
         version: "0.6.7",
         date: "2026-11-27",
         slug: "v0-6-7",

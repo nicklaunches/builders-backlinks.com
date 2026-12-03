@@ -18,6 +18,11 @@ import { listMessages, sendMessage } from "@/lib/services/threads";
  * The `since` cursor is why polling is affordable. A thread nobody has written
  * in answers with an empty array and one indexed range scan, so a tab left open
  * costs about as much as leaving it closed.
+ *
+ * The `GET` spends no budget, unlike every other route here. It is the inbox's
+ * own poll of one signed-in member's thread: charging it cost a write per tick
+ * and drained the `list_messages` bucket the member's agent shares, so an open
+ * tab could lock the agent out. The MCP tool keeps that budget.
  */
 
 export const dynamic = "force-dynamic";
@@ -53,7 +58,6 @@ export async function GET(request: Request, context: { params: Promise<{ matchId
             since = parsed;
         }
 
-        await enforceMemberLimit("list_messages", member);
         return json({ messages: await listMessages({ member, matchId, since }) });
     } catch (err) {
         return toErrorResponse("list messages", err);

@@ -10,7 +10,8 @@ import { enforceRateLimit } from "@/lib/rate-limit";
  * does. One capped path and one uncapped path to the same service function is
  * not a budget. The budgets are keyed by the TOOL NAME on purpose, so a member
  * shares one bucket across both interfaces rather than getting a second
- * allowance by switching surface.
+ * allowance by switching surface. The one exception is the inbox's message
+ * poll, a read of the member's own thread that the page itself fires on a timer.
  *
  * The read tools (`search_partners`, `get_categories`, `get_rules`) answer with
  * no credentials at all. That is deliberate, it is what makes `claude mcp add`
@@ -54,10 +55,8 @@ const BUDGETS: Record<string, { limit: number; windowMs: number }> = {
     // Fetches the member's page to verify a placement.
     mark_link_placed: { limit: 60, windowMs: HOUR },
 
-    // The inbox polls this while a thread is open, so its budget is set by the
-    // poll interval rather than by human patience: one every few seconds for an
-    // hour has to stay inside it, or leaving a tab open throttles the member out
-    // of their own conversation.
+    // Agent reads only: the inbox's own poll spends nothing (messages/route.ts
+    // says why). Sized for an agent that polls a thread every couple of seconds.
     list_messages: { limit: 1800, windowMs: HOUR },
 
     // Typing speed, not machine speed. Loose enough that nobody in a real
