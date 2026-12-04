@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { RelativeTime } from "@/app/app/inbox/relative-time";
-import { THREAD_EVENT, THREAD_POLL_MS, type ThreadSummaryJson, inboxFetch } from "@/app/app/inbox/shared";
+import { READ_EVENT, THREAD_EVENT, THREAD_POLL_MS, type ThreadSummaryJson, inboxFetch } from "@/app/app/inbox/shared";
 import { cn } from "@/components/web/cn";
 import { THREAD_STATUS_LABELS, type ThreadStatus, threadStatus } from "@/lib/inbox";
 
@@ -16,6 +16,10 @@ import { THREAD_STATUS_LABELS, type ThreadStatus, threadStatus } from "@/lib/inb
  * paused while the tab is hidden, which is the difference between a background
  * tab costing nothing and costing two requests a minute forever.
  *
+ * It also refreshes on `READ_EVENT`. The list lives in `inbox/layout.tsx`,
+ * which a switch between threads does not re-render, so without it the thread
+ * just left would keep the badge it had before it was opened.
+ *
  * The unread count for the OPEN thread is forced to zero here rather than
  * waiting for the server to agree. The pane marks it read on mount, but the
  * next list poll can still be carrying the pre-read count, and a badge that
@@ -26,9 +30,9 @@ export function ThreadList({ initial, selectedId }: { initial: ThreadSummaryJson
     const [threads, setThreads] = useState(initial);
     const [rendered, setRendered] = useState(initial);
 
-    // Adjusted during render, not in an effect: a navigation between threads
-    // brings a fresh server render, which is the newest data there is, and
-    // waiting a frame to adopt it shows the previous thread's list first.
+    // Adjusted during render, not in an effect: a `router.refresh()` brings a
+    // fresh server render, the newest data there is, and waiting a frame to
+    // adopt it shows the stale list first.
     if (rendered !== initial) {
         setRendered(initial);
         setThreads(initial);
@@ -54,11 +58,13 @@ export function ThreadList({ initial, selectedId }: { initial: ThreadSummaryJson
         timer = setInterval(refresh, THREAD_POLL_MS);
         document.addEventListener("visibilitychange", refresh);
         window.addEventListener(THREAD_EVENT, refresh);
+        window.addEventListener(READ_EVENT, refresh);
         return () => {
             controller.abort();
             if (timer) clearInterval(timer);
             document.removeEventListener("visibilitychange", refresh);
             window.removeEventListener(THREAD_EVENT, refresh);
+            window.removeEventListener(READ_EVENT, refresh);
         };
     }, []);
 

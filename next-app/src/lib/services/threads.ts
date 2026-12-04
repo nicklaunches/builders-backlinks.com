@@ -244,6 +244,23 @@ async function loadThread(member: ExchangeMember, matchId: string): Promise<Thre
     return { match, mineIsA, mySite, partnerSite };
 }
 
+/**
+ * Whether the member may open this thread, decided by the one-row check every
+ * thread entry point starts with.
+ *
+ * For `inbox/[matchId]/layout.tsx`, which has to refuse before the pane starts
+ * streaming and cannot wait for {@link getThread}.
+ */
+export async function canOpenThread(member: ExchangeMember, matchId: string): Promise<boolean> {
+    try {
+        await loadThread(member, matchId);
+        return true;
+    } catch (err) {
+        if (err instanceof ThreadError) return false;
+        throw err;
+    }
+}
+
 /** What a partner is called before and after the reveal. */
 function labelFor(site: ExchangeSite, revealed: boolean): string {
     return revealed ? site.domain : `A ${site.category} site`;
@@ -665,13 +682,15 @@ export async function markThreadRead(input: {
 /**
  * Unread messages across every thread, for the Inbox tab.
  *
- * One aggregate, and it counts messages rather than threads: a member with one
- * thread and nine replies is told nine, which is what the number on a mail icon
- * has always meant.
+ * One statement, with the member's sites as a subquery rather than a lookup
+ * first: this runs on every `/app` page and every badge poll. It counts
+ * messages rather than threads, so one thread with nine replies reads nine.
  */
 export async function unreadCount(member: ExchangeMember): Promise<number> {
-    const ids = await mySiteIds(member);
-    if (ids.length === 0) return 0;
+    const mine = db()
+        .select({ id: exchangeSites.id })
+        .from(exchangeSites)
+        .where(eq(exchangeSites.ownerId, member.userId));
 
     const unread = unreadFor(member);
     const [row] = await db()
@@ -679,7 +698,7 @@ export async function unreadCount(member: ExchangeMember): Promise<number> {
         .from(exchangeMessages)
         .innerJoin(exchangeMatches, eq(exchangeMatches.id, exchangeMessages.matchId))
         .leftJoin(exchangeThreadReads, unread.join)
-        .where(and(or(inArray(exchangeMatches.siteAId, ids), inArray(exchangeMatches.siteBId, ids)), unread.where));
+        .where(and(or(inArray(exchangeMatches.siteAId, mine), inArray(exchangeMatches.siteBId, mine)), unread.where));
 
     return Number(row?.total ?? 0);
 }

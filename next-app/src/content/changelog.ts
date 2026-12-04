@@ -41,6 +41,19 @@ export type ChangelogEntry = {
 /** Newest first. The first entry is the current version. */
 export const CHANGELOG: readonly ChangelogEntry[] = [
     {
+        version: "0.6.9",
+        date: "2026-12-03",
+        slug: "v0-6-9",
+        title: "Switch threads without the wait",
+        summary:
+            "Opening another conversation now redraws only the conversation, and the rest of the app no longer waits on your unread count.",
+        items: [
+            "Picking a thread swaps the right side at once and leaves your thread list where it was.",
+            "Thread links load ahead as you browse, so most threads are ready by the time you click.",
+            "Pages in the app start drawing before the unread number on the Inbox tab is ready.",
+        ],
+    },
+    {
         version: "0.6.8",
         date: "2026-12-03",
         slug: "v0-6-8",

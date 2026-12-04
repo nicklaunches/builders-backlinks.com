@@ -1,20 +1,23 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
-import { asJson } from "@/app/app/inbox/shared";
-import { ThreadList } from "@/app/app/inbox/thread-list";
+import { InboxPanes } from "@/app/app/inbox/inbox-panes";
+import type { ThreadSummaryJson } from "@/app/app/inbox/shared";
 import { PageFrame, SignInPrompt } from "@/app/app/ui";
-import { cn } from "@/components/web/cn";
-import type { ThreadSummary } from "@/lib/services/threads";
 
 /**
  * @file The inbox chrome: header, thread list, and whatever pane is open.
  *
  * TWO PANES ON ONE URL EACH. `/app/inbox` is the list, `/app/inbox/<match>` is a
- * thread, and on a wide screen the second renders both. That keeps a thread
+ * thread, and on a wide screen the second shows both. That keeps a thread
  * linkable — the reply email points straight at one — while a phone gets the
  * ordinary list-then-detail drill-down for free, with no client-side router
  * state to get out of step with the address bar.
+ *
+ * THE SHELL BELONGS TO `inbox/layout.tsx`, not to either page, so switching
+ * threads re-renders the right pane alone: the list is not re-queried, and
+ * `inbox/loading.tsx` stands in for the pane while the next thread loads.
+ * Which thread is open comes from the URL segment, in `inbox-panes.tsx`.
  *
  * The layout is fixed to the viewport rather than the document, so the
  * conversation scrolls inside its own pane and the composer stays put. That is
@@ -31,33 +34,19 @@ import type { ThreadSummary } from "@/lib/services/threads";
 
 export function InboxShell({
     threads,
-    selectedId,
+    empty,
     children,
 }: {
-    threads: ThreadSummary[];
-    selectedId: string | null;
+    threads: ThreadSummaryJson[];
+    empty: React.ReactNode;
     children: React.ReactNode;
 }) {
     return (
         <main id="main" className="mx-auto w-full max-w-6xl px-0 sm:px-6">
             <div className="border-line bg-surface grid h-[calc(100dvh-var(--app-chrome))] min-h-0 grid-cols-1 sm:my-6 sm:h-[calc(100dvh-var(--app-chrome)-3rem)] sm:rounded-sm sm:border lg:grid-cols-[21rem_1fr]">
-                <div
-                    className={cn(
-                        "border-line flex min-h-0 flex-col lg:border-r",
-                        selectedId ? "hidden lg:flex" : "flex",
-                    )}>
-                    <div className="border-line flex items-center gap-2 border-b px-5 py-4">
-                        <h2 className="text-[15px] font-semibold">Inbox</h2>
-                    </div>
-
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                        <ThreadList initial={asJson(threads)} selectedId={selectedId} />
-                    </div>
-                </div>
-
-                <div className={cn("min-h-0", selectedId ? "flex flex-col" : "hidden lg:flex lg:flex-col")}>
+                <InboxPanes threads={threads} empty={empty}>
                     {children}
-                </div>
+                </InboxPanes>
             </div>
         </main>
     );

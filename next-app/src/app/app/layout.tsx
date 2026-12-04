@@ -1,5 +1,6 @@
 import { AppTabs } from "@/app/app/app-tabs";
 import { SiteHeader } from "@/components/web/site-header";
+import { errorDetail } from "@/lib/log";
 import { unreadCount } from "@/lib/services/threads";
 import { getSessionMember } from "@/lib/session";
 
@@ -23,6 +24,10 @@ import { getSessionMember } from "@/lib/session";
  * A layout gets no pathname, so which tab is current is decided client-side in
  * `app-tabs.tsx`.
  *
+ * THE UNREAD COUNT IS NOT AWAITED. The layout hands `AppTabs` the promise and
+ * the badge streams in behind its own Suspense, so no `/app` page waits on a
+ * number in the tab bar before it can start sending HTML.
+ *
  * Signed out there is no tab bar and no unread query. The pages keep rendering
  * their own sign-in prompt, because only a page knows the `callbackUrl` that
  * brings someone back to the exact thread they clicked in an email.
@@ -37,13 +42,20 @@ const APP_CHROME_HEIGHT = "calc(3.5rem + 2.75rem + 2px)";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
     const member = await getSessionMember();
-    const unread = member ? await unreadCount(member) : 0;
+    // Caught here: a rejected promise would reach the badge's `use()` and take
+    // the whole tab bar down with it, for a number that is only decoration.
+    const unread = member
+        ? unreadCount(member).catch((err) => {
+              console.error(`app layout: unread count failed: ${errorDetail(err)}`);
+              return 0;
+          })
+        : null;
 
     return (
         <div className="flex min-h-dvh flex-col" style={{ "--app-chrome": APP_CHROME_HEIGHT } as React.CSSProperties}>
             <div className="sticky top-0 z-40">
                 <SiteHeader sticky={false} />
-                {member ? <AppTabs initialUnread={unread} /> : null}
+                {unread ? <AppTabs unread={unread} /> : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         </div>

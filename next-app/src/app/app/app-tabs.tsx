@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, use, useEffect, useState } from "react";
 
 import { READ_EVENT, THREAD_POLL_MS, inboxFetch } from "@/app/app/inbox/shared";
 import { cn } from "@/components/web/cn";
@@ -17,10 +17,11 @@ import { cn } from "@/components/web/cn";
  * a controlled value, built for panels inside one page, and giving route
  * navigation tab semantics tells a screen reader the wrong thing.
  *
- * The Inbox badge is seeded by the layout and then keeps itself current: it
- * polls, refetches on navigation, and listens for the `READ_EVENT` the thread
- * pane fires after it marks a thread read, because the layout that rendered the
- * seed is not re-rendered by a soft navigation.
+ * The Inbox badge is seeded by the layout, as a promise it streams in behind
+ * its own Suspense, and then keeps itself current: it polls, and listens for
+ * the `READ_EVENT` the thread pane fires after it marks a thread read, because
+ * a soft navigation does not re-render the layout that made the seed. Nothing
+ * else a navigation does moves the count, so a navigation does not refetch it.
  */
 
 const TABS = [
@@ -37,8 +38,9 @@ function isActive(href: string, pathname: string): boolean {
     return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function useUnreadCount(initial: number, pathname: string): number {
-    const [unread, setUnread] = useState(initial);
+/** The count the client has fetched itself, or null until it has a newer one than the seed. */
+function useLiveUnread(): number | null {
+    const [unread, setUnread] = useState<number | null>(null);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -55,7 +57,6 @@ function useUnreadCount(initial: number, pathname: string): number {
             }
         }
 
-        void refresh();
         const timer = setInterval(refresh, THREAD_POLL_MS);
         document.addEventListener("visibilitychange", refresh);
         window.addEventListener(READ_EVENT, refresh);
@@ -65,14 +66,14 @@ function useUnreadCount(initial: number, pathname: string): number {
             document.removeEventListener("visibilitychange", refresh);
             window.removeEventListener(READ_EVENT, refresh);
         };
-    }, [pathname]);
+    }, []);
 
     return unread;
 }
 
-export function AppTabs({ initialUnread }: { initialUnread: number }) {
+export function AppTabs({ unread }: { unread: Promise<number> }) {
     const pathname = usePathname();
-    const unread = useUnreadCount(initialUnread, pathname);
+    const live = useLiveUnread();
 
     return (
         <nav aria-label="Your exchange" className="border-line bg-bg/85 relative z-10 border-b backdrop-blur-md">
@@ -91,10 +92,10 @@ export function AppTabs({ initialUnread }: { initialUnread: number }) {
                                         : "text-muted hover:text-fg border-transparent",
                                 )}>
                                 {tab.label}
-                                {tab.href === "/app/inbox" && unread > 0 ? (
-                                    <span className="bg-accent text-accent-fg rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold">
-                                        {unread}
-                                    </span>
+                                {tab.href === "/app/inbox" ? (
+                                    <Suspense fallback={null}>
+                                        <UnreadBadge seed={unread} live={live} />
+                                    </Suspense>
                                 ) : null}
                             </Link>
                         </li>
@@ -102,5 +103,16 @@ export function AppTabs({ initialUnread }: { initialUnread: number }) {
                 })}
             </ul>
         </nav>
+    );
+}
+
+/** `use()` only until the client has fetched a count of its own: after that the seed is stale. */
+function UnreadBadge({ seed, live }: { seed: Promise<number>; live: number | null }) {
+    const unread = live ?? use(seed);
+    if (unread <= 0) return null;
+    return (
+        <span className="bg-accent text-accent-fg rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+            {unread}
+        </span>
     );
 }

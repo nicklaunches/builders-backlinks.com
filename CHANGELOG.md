@@ -15,6 +15,21 @@ Versions before 0.6.0 were reconstructed from the git history on 2026-09-16 and
 are deliberately coarse: they name the release a member would remember, not
 every push that went out that week.
 
+## 0.6.9 — 2026-12-03 — Switch threads without the wait
+
+Opening another conversation now redraws only the conversation, and the rest of the app no longer waits on your unread count.
+
+- Picking a thread swaps the right side at once and leaves your thread list where it was.
+- Thread links load ahead as you browse, so most threads are ready by the time you click.
+- Pages in the app start drawing before the unread number on the Inbox tab is ready.
+
+### Internal
+
+- The inbox shell moved into `app/inbox/layout.tsx`, so a switch between threads renders `[matchId]/page.tsx` alone: one `getThread`, no `listThreads` beside it. The list refreshes on `READ_EVENT` instead, and which thread is open comes from `useSelectedLayoutSegment` in `inbox-panes.tsx`.
+- `[matchId]/loading.tsx` draws the pane while a thread loads, and is the boundary Link prefetch fills up to. The malformed-id and ownership checks moved to `[matchId]/layout.tsx`, outside that boundary, because a `notFound()` inside it streams after a 200: the page checks stay 404s.
+- The `/app` layout passes the unread count to `AppTabs` as a promise and the badge streams behind its own Suspense. The badge no longer refetches on every navigation, and `unreadCount` is one statement, with the member's sites as a subquery.
+- Rode along from 41e71d0: `loadThread` is one query with both sites joined, the thread pane skips the `/read` POST after the viewer's own send, and the GitHub stars pill streams behind Suspense with a 1.5 s fetch timeout.
+
 ## 0.6.8 — 2026-12-03 — A faster app, wherever you are
 
 The app now runs beside your data in Finland, so pages and the inbox load faster the further away you are.
