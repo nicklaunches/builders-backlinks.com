@@ -13,6 +13,7 @@ import {
 } from "@/lib/email/notify";
 import { GIVE_UP_AFTER_CHECKS, OPEN_MATCH_STATES, UNDECIDED_MATCH_STATES, nextCheckAt } from "@/lib/exchange";
 import { errorDetail } from "@/lib/log";
+import { sweepRateLimits } from "@/lib/rate-limit";
 import { briefFor } from "@/lib/services/links";
 import { autoPair, previewPair } from "@/lib/services/matches";
 import { verifyLink } from "@/lib/verify";
@@ -33,6 +34,9 @@ import { verifyLink } from "@/lib/verify";
  * by anything. That is not theoretical: it had silently stranded 26 of 33 active
  * sites by 2026-08-06. Pairing needed a heartbeat, and this file is where the
  * daily heartbeat already was.
+ *
+ * Before the link crawl it also sweeps expired `rate_limits` windows, which
+ * nothing else deletes (`lib/rate-limit.ts`).
  *
  * Two mail passes ride along after the re-pair: the placement nudge for agreed
  * matches still missing a link, and the last call for half-accepted matches
@@ -261,6 +265,19 @@ export async function GET(request: Request) {
         }
     }
 
+    // Housekeeping, before the link crawl that can run into `maxDuration`. A
+    // failure here costs disk only, so it is logged and the run goes on.
+    let rateLimitsSwept = 0;
+    if (!dryRun) {
+        try {
+            const sweep = await sweepRateLimits(now);
+            rateLimitsSwept = sweep.deleted;
+            if (sweep.full) console.log(`recheck: rate-limit sweep was full at ${sweep.deleted}, more remain`);
+        } catch (err) {
+            console.error(`recheck: rate-limit sweep failed: ${errorDetail(err)}`);
+        }
+    }
+
     // Oldest checked first, NULLS FIRST explicitly, or Postgres sorts the
     // never-checked links to the back. `promised` is in the set because an
     // inconclusive first report lands there. The second clause drops links
@@ -407,6 +424,7 @@ export async function GET(request: Request) {
         confirmed,
         removed,
         inconclusive,
+        rateLimitsSwept,
     });
 }
 

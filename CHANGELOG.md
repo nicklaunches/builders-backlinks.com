@@ -15,6 +15,23 @@ Versions before 0.6.0 were reconstructed from the git history on 2026-09-16 and
 are deliberately coarse: they name the release a member would remember, not
 every push that went out that week.
 
+## 0.6.10 — 2026-12-03 — A lighter app
+
+The app is a third smaller on the server and asks for less while you are not doing anything, so pages start faster.
+
+- Pages that have not been opened in a while load faster, because the app has a third less code to start up.
+- Your inbox list loads with fewer trips to the database.
+- An open inbox checks for news less often while nothing is happening, and goes back to full speed the moment something does.
+- The star count in the header comes back within minutes if GitHub briefly fails to answer.
+
+### Internal
+
+- prettier left the server bundle: `@react-email/render` imports it at module top for a `pretty` option we never pass. `next.config.ts` aliases `prettier/standalone` and `prettier/plugins/html` to `src/lib/email/no-prettier.ts`. `handler.mjs` went from 14.8 MB to 9.6 MB (4.1 MB to 2.6 MB gzipped). `wrangler check startup` shows ~40 ms, but it profiles only the `worker.js` wrapper; the handler loads on an isolate's first request.
+- `listThreads` is two round trips: matches with both sites joined, then links, unread counts and previews in parallel (three statements, under the pool's five). `mySiteIds` is now a subquery shared with `unreadCount`.
+- The badge, thread list and message polls share `app/inbox/use-poll.ts`: back off ×1.5 per quiet tick (messages 6 s to 30 s, list and badge 30 s to 2 min), reset on change, on `READ_EVENT` / `THREAD_EVENT`, and on the tab becoming visible. Ticks no longer overlap.
+- The daily recheck cron sweeps expired `rate_limits` windows (bounded at 50,000 rows a run), before the link crawl so `maxDuration` cannot skip it. Nothing deleted them before.
+- The GitHub star count retries a failed lookup after 5 minutes instead of serving the failure for the full hour.
+
 ## 0.6.9 — 2026-12-03 — Switch threads without the wait
 
 Opening another conversation now redraws only the conversation, and the rest of the app no longer waits on your unread count.

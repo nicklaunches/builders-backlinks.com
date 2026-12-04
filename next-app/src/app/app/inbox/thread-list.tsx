@@ -1,20 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 
 import { RelativeTime } from "@/app/app/inbox/relative-time";
-import { READ_EVENT, THREAD_EVENT, THREAD_POLL_MS, type ThreadSummaryJson, inboxFetch } from "@/app/app/inbox/shared";
+import {
+    READ_EVENT,
+    THREAD_EVENT,
+    THREAD_POLL_MAX_MS,
+    THREAD_POLL_MS,
+    type ThreadSummaryJson,
+    inboxFetch,
+} from "@/app/app/inbox/shared";
+import { usePoll } from "@/app/app/inbox/use-poll";
 import { cn } from "@/components/web/cn";
 import { THREAD_STATUS_LABELS, type ThreadStatus, threadStatus } from "@/lib/inbox";
 
 /**
  * @file The left pane: every thread, newest activity first.
  *
- * Polls itself so a reply arriving in another thread moves that thread up and
- * lights its badge while the member is reading a different one. The poll is
- * paused while the tab is hidden, which is the difference between a background
- * tab costing nothing and costing two requests a minute forever.
+ * Polls itself (`use-poll.ts`) so a reply arriving in another thread moves that
+ * thread up and lights its badge while the member is reading a different one.
  *
  * It also refreshes on `READ_EVENT`. The list lives in `inbox/layout.tsx`,
  * which a switch between threads does not re-render, so without it the thread
@@ -38,35 +44,20 @@ export function ThreadList({ initial, selectedId }: { initial: ThreadSummaryJson
         setThreads(initial);
     }
 
-    useEffect(() => {
-        const controller = new AbortController();
-        let timer: ReturnType<typeof setInterval> | null = null;
-
-        async function refresh() {
-            if (document.visibilityState !== "visible") return;
-            try {
-                const data = await inboxFetch<{ threads: ThreadSummaryJson[] }>("/api/inbox/threads", {
-                    signal: controller.signal,
-                });
-                setThreads(data.threads);
-            } catch {
-                // A failed refresh is not worth an error state: the list on
-                // screen is still true, only older. The next tick tries again.
-            }
-        }
-
-        timer = setInterval(refresh, THREAD_POLL_MS);
-        document.addEventListener("visibilitychange", refresh);
-        window.addEventListener(THREAD_EVENT, refresh);
-        window.addEventListener(READ_EVENT, refresh);
-        return () => {
-            controller.abort();
-            if (timer) clearInterval(timer);
-            document.removeEventListener("visibilitychange", refresh);
-            window.removeEventListener(THREAD_EVENT, refresh);
-            window.removeEventListener(READ_EVENT, refresh);
-        };
-    }, []);
+    // Compared as JSON so a poll that brings back the same list counts as quiet
+    // and the loop slows down; the list is small enough that this is free.
+    const lastSeen = useRef<string | null>(null);
+    usePoll(
+        async (signal) => {
+            const data = await inboxFetch<{ threads: ThreadSummaryJson[] }>("/api/inbox/threads", { signal });
+            const json = JSON.stringify(data.threads);
+            if (json === lastSeen.current) return false;
+            lastSeen.current = json;
+            setThreads(data.threads);
+            return true;
+        },
+        { baseMs: THREAD_POLL_MS, maxMs: THREAD_POLL_MAX_MS, events: [THREAD_EVENT, READ_EVENT] },
+    );
 
     if (threads.length === 0) {
         return (

@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, use, useEffect, useState } from "react";
+import { Suspense, use, useRef, useState } from "react";
 
-import { READ_EVENT, THREAD_POLL_MS, inboxFetch } from "@/app/app/inbox/shared";
+import { READ_EVENT, THREAD_POLL_MAX_MS, THREAD_POLL_MS, inboxFetch } from "@/app/app/inbox/shared";
+import { usePoll } from "@/app/app/inbox/use-poll";
 import { cn } from "@/components/web/cn";
 
 /**
@@ -18,7 +19,7 @@ import { cn } from "@/components/web/cn";
  * navigation tab semantics tells a screen reader the wrong thing.
  *
  * The Inbox badge is seeded by the layout, as a promise it streams in behind
- * its own Suspense, and then keeps itself current: it polls, and listens for
+ * its own Suspense, and then keeps itself current: it polls (`use-poll.ts`), and listens for
  * the `READ_EVENT` the thread pane fires after it marks a thread read, because
  * a soft navigation does not re-render the layout that made the seed. Nothing
  * else a navigation does moves the count, so a navigation does not refetch it.
@@ -41,32 +42,18 @@ function isActive(href: string, pathname: string): boolean {
 /** The count the client has fetched itself, or null until it has a newer one than the seed. */
 function useLiveUnread(): number | null {
     const [unread, setUnread] = useState<number | null>(null);
+    const lastSeen = useRef<number | null>(null);
 
-    useEffect(() => {
-        const controller = new AbortController();
-
-        async function refresh() {
-            if (document.visibilityState !== "visible") return;
-            try {
-                const data = await inboxFetch<{ unread: number }>("/api/inbox/unread", {
-                    signal: controller.signal,
-                });
-                setUnread(data.unread);
-            } catch {
-                // The number on screen is still a number. The next tick tries again.
-            }
-        }
-
-        const timer = setInterval(refresh, THREAD_POLL_MS);
-        document.addEventListener("visibilitychange", refresh);
-        window.addEventListener(READ_EVENT, refresh);
-        return () => {
-            controller.abort();
-            clearInterval(timer);
-            document.removeEventListener("visibilitychange", refresh);
-            window.removeEventListener(READ_EVENT, refresh);
-        };
-    }, []);
+    usePoll(
+        async (signal) => {
+            const data = await inboxFetch<{ unread: number }>("/api/inbox/unread", { signal });
+            if (data.unread === lastSeen.current) return false;
+            lastSeen.current = data.unread;
+            setUnread(data.unread);
+            return true;
+        },
+        { baseMs: THREAD_POLL_MS, maxMs: THREAD_POLL_MAX_MS, events: [READ_EVENT] },
+    );
 
     return unread;
 }

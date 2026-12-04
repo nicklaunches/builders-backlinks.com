@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Composer } from "@/app/app/inbox/composer";
 import {
+    MESSAGE_POLL_MAX_MS,
     MESSAGE_POLL_MS,
     type MessageJson,
     POLL_OVERLAP_MS,
@@ -18,6 +19,7 @@ import {
 } from "@/app/app/inbox/shared";
 import { StepRail } from "@/app/app/inbox/step-rail";
 import { type PendingMessage, Timeline, type TimelineItem } from "@/app/app/inbox/timeline";
+import { usePoll } from "@/app/app/inbox/use-poll";
 import { cn } from "@/components/web/cn";
 import { CopyButton } from "@/components/web/copy-button";
 import { SnippetBody } from "@/components/web/snippet-body";
@@ -101,41 +103,35 @@ export function ThreadPane({ initial }: { initial: ThreadDetailJson }) {
             });
     }, [thread.matchId, lastMessageAt, lastMessageMine]);
 
-    // Poll for the other side's replies. Paused while hidden, and keyed on the
-    // newest message this client holds so an idle thread costs one empty answer.
-    // The cursor sits a little behind that message: `created_at` is the
-    // sender's transaction start, so a reply that committed late can carry an
-    // older stamp than one already shown, and a cursor taken exactly at the
-    // newest one would skip it forever. `merge` drops what it has already seen.
-    useEffect(() => {
-        if (!thread.canMessage) return;
-        const controller = new AbortController();
-
-        async function poll() {
-            if (document.visibilityState !== "visible") return;
-            try {
-                const since = lastMessageAt
-                    ? new Date(new Date(lastMessageAt).getTime() - POLL_OVERLAP_MS).toISOString()
-                    : null;
-                const query = since ? `?since=${encodeURIComponent(since)}` : "";
-                const data = await inboxFetch<{ messages: MessageJson[] }>(
-                    `/api/inbox/threads/${thread.matchId}/messages${query}`,
-                    { signal: controller.signal },
-                );
-                if (data.messages.length > 0) setMessages((current) => merge(current, data.messages));
-            } catch {
-                // Same bargain as the list: an old view is better than an error.
-            }
-        }
-
-        const timer = setInterval(poll, MESSAGE_POLL_MS);
-        document.addEventListener("visibilitychange", poll);
-        return () => {
-            controller.abort();
-            clearInterval(timer);
-            document.removeEventListener("visibilitychange", poll);
-        };
-    }, [thread.matchId, thread.canMessage, lastMessageAt]);
+    // Poll for the other side's replies, keyed on the newest message this
+    // client holds so an idle thread costs one empty answer. The cursor sits a
+    // little behind that message: `created_at` is the sender's transaction
+    // start, so a reply that committed late can carry an older stamp than one
+    // already shown, and a cursor taken exactly at the newest one would skip it
+    // forever. `merge` drops what it has already seen.
+    //
+    // The tick reports nothing new on purpose: a new message moves
+    // `lastMessageAt`, and `restartOn` puts the loop back to full speed.
+    usePoll(
+        async (signal) => {
+            const since = lastMessageAt
+                ? new Date(new Date(lastMessageAt).getTime() - POLL_OVERLAP_MS).toISOString()
+                : null;
+            const query = since ? `?since=${encodeURIComponent(since)}` : "";
+            const data = await inboxFetch<{ messages: MessageJson[] }>(
+                `/api/inbox/threads/${thread.matchId}/messages${query}`,
+                { signal },
+            );
+            if (data.messages.length > 0) setMessages((current) => merge(current, data.messages));
+            return false;
+        },
+        {
+            baseMs: MESSAGE_POLL_MS,
+            maxMs: MESSAGE_POLL_MAX_MS,
+            enabled: thread.canMessage,
+            restartOn: `${thread.matchId} ${lastMessageAt}`,
+        },
+    );
 
     // Stick to the bottom as the conversation grows, the way every chat does.
     // After a frame, not during the effect: on the first render the pinned work

@@ -41,6 +41,20 @@ export type ChangelogEntry = {
 /** Newest first. The first entry is the current version. */
 export const CHANGELOG: readonly ChangelogEntry[] = [
     {
+        version: "0.6.10",
+        date: "2026-12-03",
+        slug: "v0-6-10",
+        title: "A lighter app",
+        summary:
+            "The app is a third smaller on the server and asks for less while you are not doing anything, so pages start faster.",
+        items: [
+            "Pages that have not been opened in a while load faster, because the app has a third less code to start up.",
+            "Your inbox list loads with fewer trips to the database.",
+            "An open inbox checks for news less often while nothing is happening, and goes back to full speed the moment something does.",
+            "The star count in the header comes back within minutes if GitHub briefly fails to answer.",
+        ],
+    },
+    {
         version: "0.6.9",
         date: "2026-12-03",
         slug: "v0-6-9",

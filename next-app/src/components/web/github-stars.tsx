@@ -30,23 +30,30 @@ import { errorDetail } from "@/lib/log";
 /** How long a fetched count is served before we ask again. */
 const TTL_MS = 60 * 60 * 1000;
 
+/**
+ * How long a failure is served before we ask again. Short, because a single
+ * slow answer or rate-limit blip otherwise hid the count on that isolate for
+ * the full hour; long enough that a GitHub outage stays a trickle.
+ */
+const RETRY_MS = 5 * 60 * 1000;
+
 /** How long one GitHub call may take before the badge settles for no number. */
 const FETCH_TIMEOUT_MS = 1500;
 
 /** The shape we need out of the repository payload. Anything else is ignored. */
 const Repo = z.object({ stargazers_count: z.number().int().nonnegative() });
 
-let cached: { at: number; stars: number | null } | null = null;
+let cached: { expires: number; stars: number | null } | null = null;
 
 /**
  * The repository's star count, or null when we do not have one.
  *
  * A failed call keeps serving the last good number rather than blanking the
- * badge, and still resets the clock: a repository that is down, renamed or
- * rate-limiting us gets asked once an hour, not once a request.
+ * badge, and still sets a clock: a repository that is down, renamed or
+ * rate-limiting us gets asked every {@link RETRY_MS}, not once a request.
  */
 async function starCount(): Promise<number | null> {
-    if (cached && Date.now() - cached.at < TTL_MS) return cached.stars;
+    if (cached && Date.now() < cached.expires) return cached.stars;
 
     const previous = cached?.stars ?? null;
     try {
@@ -60,10 +67,10 @@ async function starCount(): Promise<number | null> {
         const parsed = Repo.safeParse(await response.json());
         if (!parsed.success) throw new Error("GitHub answered in a shape we do not recognise");
 
-        cached = { at: Date.now(), stars: parsed.data.stargazers_count };
+        cached = { expires: Date.now() + TTL_MS, stars: parsed.data.stargazers_count };
     } catch (err) {
         console.error("github stars: could not read the count", errorDetail(err));
-        cached = { at: Date.now(), stars: previous };
+        cached = { expires: Date.now() + RETRY_MS, stars: previous };
     }
     return cached.stars;
 }

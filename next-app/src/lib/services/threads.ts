@@ -191,13 +191,14 @@ export type ThreadDetail = {
     lastReadAt: Date | null;
 };
 
-/** The site ids a member owns, the start of every ownership check here. */
-async function mySiteIds(member: ExchangeMember): Promise<string[]> {
-    const rows = await db()
-        .select({ id: exchangeSites.id })
-        .from(exchangeSites)
-        .where(eq(exchangeSites.ownerId, member.userId));
-    return rows.map((r) => r.id);
+/**
+ * The site ids a member owns, the start of every ownership check here.
+ *
+ * A subquery, not a lookup: the caller filters by it inside its own statement
+ * and saves the round trip a list of ids would cost first.
+ */
+function mySiteIds(member: ExchangeMember) {
+    return db().select({ id: exchangeSites.id }).from(exchangeSites).where(eq(exchangeSites.ownerId, member.userId));
 }
 
 type ThreadContext = {
@@ -304,30 +305,28 @@ function isWaitingOnThem(match: ExchangeMatch, mineIsA: boolean): boolean {
 /**
  * Every thread the member is in, newest activity first.
  *
- * Four queries regardless of how many threads come back: the matches, their
- * links, one aggregate for unread counts, and one `DISTINCT ON` for the preview
- * line. Doing any of them per thread is how a fifty-row inbox becomes two
- * hundred round trips.
+ * Two round trips regardless of how many threads come back: the matches with
+ * both sites joined, then their links, one aggregate for unread counts and one
+ * `DISTINCT ON` for the preview line, in parallel. Doing any of them per thread
+ * is how a fifty-row inbox becomes two hundred round trips.
  */
 export async function listThreads(member: ExchangeMember): Promise<ThreadSummary[]> {
-    const ids = await mySiteIds(member);
-    if (ids.length === 0) return [];
+    const mine = mySiteIds(member);
 
-    const matches = await db()
-        .select()
+    const rows = await db()
+        .select({ match: exchangeMatches, a: siteA, b: siteB })
         .from(exchangeMatches)
-        .where(or(inArray(exchangeMatches.siteAId, ids), inArray(exchangeMatches.siteBId, ids)))
+        .innerJoin(siteA, eq(siteA.id, exchangeMatches.siteAId))
+        .innerJoin(siteB, eq(siteB.id, exchangeMatches.siteBId))
+        .where(or(inArray(exchangeMatches.siteAId, mine), inArray(exchangeMatches.siteBId, mine)))
         .orderBy(desc(exchangeMatches.updatedAt))
         .limit(THREAD_LIMIT);
-    if (matches.length === 0) return [];
+    if (rows.length === 0) return [];
 
-    const idSet = new Set(ids);
-    const matchIds = matches.map((m) => m.id);
-    const partnerIds = matches.map((m) => (idSet.has(m.siteAId) ? m.siteBId : m.siteAId));
+    const matchIds = rows.map((r) => r.match.id);
     const unread = unreadFor(member);
 
-    const [partners, links, unreadRows, previews, mySites] = await Promise.all([
-        db().select().from(exchangeSites).where(inArray(exchangeSites.id, partnerIds)),
+    const [links, unreadRows, previews] = await Promise.all([
         db().select().from(exchangeLinks).where(inArray(exchangeLinks.matchId, matchIds)),
         db()
             .select({ matchId: exchangeMessages.matchId, unread: count() })
@@ -345,11 +344,8 @@ export async function listThreads(member: ExchangeMember): Promise<ThreadSummary
             .from(exchangeMessages)
             .where(inArray(exchangeMessages.matchId, matchIds))
             .orderBy(exchangeMessages.matchId, desc(exchangeMessages.createdAt)),
-        db().select().from(exchangeSites).where(inArray(exchangeSites.id, ids)),
     ]);
 
-    const partnerById = new Map(partners.map((p) => [p.id, p]));
-    const mySiteById = new Map(mySites.map((s) => [s.id, s]));
     const unreadByMatch = new Map(unreadRows.map((r) => [r.matchId, Number(r.unread)]));
     const previewByMatch = new Map(previews.map((p) => [p.matchId, p]));
     const linksByMatch = new Map<string, ExchangeLink[]>();
@@ -360,11 +356,11 @@ export async function listThreads(member: ExchangeMember): Promise<ThreadSummary
     }
 
     const summaries: ThreadSummary[] = [];
-    for (const match of matches) {
-        const mineIsA = idSet.has(match.siteAId);
-        const mySite = mySiteById.get(mineIsA ? match.siteAId : match.siteBId);
-        const partner = partnerById.get(mineIsA ? match.siteBId : match.siteAId);
-        if (!mySite || !partner) continue;
+    for (const { match, a, b } of rows) {
+        // Ownership by `owner_id`, the same test as `loadThread`.
+        const mineIsA = a.ownerId === member.userId;
+        const mySite = mineIsA ? a : b;
+        const partner = mineIsA ? b : a;
 
         const threadLinks = linksByMatch.get(match.id) ?? [];
         const myLink = threadLinks.find((l) => l.fromSiteId === mySite.id) ?? null;
@@ -682,15 +678,12 @@ export async function markThreadRead(input: {
 /**
  * Unread messages across every thread, for the Inbox tab.
  *
- * One statement, with the member's sites as a subquery rather than a lookup
- * first: this runs on every `/app` page and every badge poll. It counts
- * messages rather than threads, so one thread with nine replies reads nine.
+ * One statement, because this runs on every `/app` page and every badge poll.
+ * It counts messages rather than threads, so one thread with nine replies
+ * reads nine.
  */
 export async function unreadCount(member: ExchangeMember): Promise<number> {
-    const mine = db()
-        .select({ id: exchangeSites.id })
-        .from(exchangeSites)
-        .where(eq(exchangeSites.ownerId, member.userId));
+    const mine = mySiteIds(member);
 
     const unread = unreadFor(member);
     const [row] = await db()

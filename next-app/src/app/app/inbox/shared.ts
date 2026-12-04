@@ -129,8 +129,11 @@ export async function inboxFetch<T>(
     return (await response.json()) as T;
 }
 
-/** How often an open thread asks for new messages while the tab is visible. */
+/** How often an open thread asks for new messages while a conversation is moving. */
 export const MESSAGE_POLL_MS = 6000;
+
+/** The slowest an open thread polls once it has gone quiet (`use-poll.ts`). */
+export const MESSAGE_POLL_MAX_MS = 30_000;
 
 /**
  * How far behind the newest message a poll's `since` cursor sits.
@@ -163,5 +166,8 @@ export const READ_EVENT = "inbox:read";
  */
 export const THREAD_EVENT = "inbox:thread-changed";
 
-/** How often the thread list refreshes itself. Slower: it only moves badges. */
+/** How often the thread list and the tab badge refresh. Slower: they only move badges. */
 export const THREAD_POLL_MS = 30000;
+
+/** The slowest the list and the badge poll once nothing has changed for a while. */
+export const THREAD_POLL_MAX_MS = 120_000;

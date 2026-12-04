@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { lt, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 import { rateLimits } from "@/lib/db/schema";
@@ -39,9 +39,10 @@ import { rateLimits } from "@/lib/db/schema";
  * there depends on this.
  *
  * Expiry: rows carry `expiresAt` and there is an index on it, but Postgres has
- * no TTL of its own, so old windows are swept rather than self-pruned the way
- * the Mongo collection was. Nothing ever reads an expired row (the window-start
- * is part of the primary key), so a late sweep costs disk, not correctness.
+ * no TTL of its own, so old windows are swept by {@link sweepRateLimits} from the
+ * daily cron rather than self-pruned the way the Mongo collection was. Nothing
+ * ever reads an expired row (the window-start is part of the primary key), so a
+ * late sweep costs disk, not correctness.
  */
 
 /** Inputs accepted by `enforceRateLimit`. */
@@ -109,4 +110,25 @@ export async function enforceRateLimit(input: RateLimitInput): Promise<RateLimit
         console.error("rate-limit DB error; failing open:", bucket, userId, err);
         return { allowed: true, retryAfter: 0 };
     }
+}
+
+/** Rows deleted per sweep, so a long-unswept table is cleared over a few nights, not in one long lock. */
+const SWEEP_BATCH = 50_000;
+
+/**
+ * Deletes windows that expired before `now`, at most {@link SWEEP_BATCH} of them.
+ *
+ * @returns how many rows went. A full batch means more remain for the next run.
+ */
+export async function sweepRateLimits(now: Date): Promise<{ deleted: number; full: boolean }> {
+    const stale = db()
+        .select({ key: rateLimits.key, windowStart: rateLimits.windowStart })
+        .from(rateLimits)
+        .where(lt(rateLimits.expiresAt, now))
+        .limit(SWEEP_BATCH);
+    const deleted = await db()
+        .delete(rateLimits)
+        .where(sql`(${rateLimits.key}, ${rateLimits.windowStart}) in ${stale}`)
+        .returning({ key: rateLimits.key });
+    return { deleted: deleted.length, full: deleted.length === SWEEP_BATCH };
 }
